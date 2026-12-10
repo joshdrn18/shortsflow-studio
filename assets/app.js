@@ -65,6 +65,7 @@ function hideAllPagePanels() {
 function navigate(view) {
   const next = view === "admin" && !isGlobalAdmin ? "overview" : (views[view] ? view : "overview");
   activeView = next;
+  document.dispatchEvent(new CustomEvent("shortsflow:navigation",{detail:{view:next}}));
   navItems.forEach((button) => {
     const selected = button.dataset.view === next;
     button.classList.toggle("active", selected);
@@ -124,7 +125,7 @@ workspaceMenu?.addEventListener("click", async (event) => {
     try {
       const response = await fetch("/api/auth/logout", { method: "POST", headers: { accept: "application/json" } });
       if (!response.ok) throw new Error("Sign out failed. Please try again.");
-      showAuth("You have signed out.");
+      location.reload();
     } catch (error) {
       toast(error.message || "Could not sign out.");
     }
@@ -222,9 +223,9 @@ async function refreshAdminAccess() {
 async function checkSession() {
   try {
     const healthResponse = await fetch("/api/health", { headers: { accept: "application/json" } });
-    if (!healthResponse.ok) return;
+    if (!healthResponse.ok){showAuth("Service temporarily unavailable. Refresh to retry.");return;}
     const health = await healthResponse.json();
-    if (!health.databaseConfigured || !health.database) return;
+    if (!health.databaseConfigured || !health.database){showAuth("Database unavailable. Refresh to retry.");return;}
     const response = await fetch("/api/auth/me", { headers: { accept: "application/json" } });
     if (!response.ok) {
       showAuth("Account setup is not complete yet. Please check the D1 migrations.");
@@ -240,7 +241,7 @@ async function checkSession() {
       showAuth();
     }
   } catch {
-    // Keep the dashboard preview available if the API is temporarily unreachable.
+    showAuth("Could not reach the account service. Refresh to retry.");
   }
 }
 function renderActivity(events) {

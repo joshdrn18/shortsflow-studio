@@ -10,13 +10,8 @@ export function json(data, status = 200, headers = {}) {
   });
 }
 
-export async function readJson(request) {
-  try {
-    return await request.json();
-  } catch {
-    return null;
-  }
-}
+export async function readJson(request,maxBytes=2*1024*1024){if(Number(request.headers.get("Content-Length"))>maxBytes||!request.body)return null;const reader=request.body.getReader(),parts=[];let size=0;try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();return null}parts.push(value)}return JSON.parse(await new Blob(parts).text())}catch{return null}finally{reader.releaseLock()}}
+export function sameOrigin(request){const origin=request.headers.get("Origin");return (!origin||origin===new URL(request.url).origin)&&request.headers.get("Sec-Fetch-Site")!=="cross-site"}
 
 export function normalizeEmail(value) {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -103,7 +98,7 @@ export async function createSession(db, userId) {
 export async function getSessionUser(request, env) {
   if (!env.DB) return null;
   const token = readCookie(request, SESSION_COOKIE);
-  if (!token) return null;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const tokenHash = await sha256(token);
   const row = await env.DB.prepare(
     `SELECT u.id, u.email, u.display_name, u.status, u.system_role,
@@ -117,8 +112,8 @@ export async function getSessionUser(request, env) {
      ORDER BY wm.created_at ASC LIMIT 1`
   ).bind(tokenHash, new Date().toISOString()).first();
   if (!row) return null;
-  await env.DB.prepare("UPDATE user_sessions SET last_seen_at = ? WHERE id = ?")
-    .bind(new Date().toISOString(), row.session_id).run();
+  await env.DB.prepare("UPDATE user_sessions SET last_seen_at = ? WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)")
+    .bind(new Date().toISOString(), row.session_id,new Date(Date.now()-300000).toISOString()).run();
   return {
     id: row.id,
     email: row.email,

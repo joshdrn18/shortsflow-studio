@@ -1,0 +1,1 @@
+import {json,sameOrigin} from "./_lib/auth.js";export async function onRequest(context){const {request}=context;if(!["GET","HEAD","OPTIONS"].includes(request.method)&&!sameOrigin(request))return json({ok:false,error:"Cross-origin request rejected."},403);return context.next()}

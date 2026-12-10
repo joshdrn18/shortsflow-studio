@@ -283,18 +283,21 @@
       document.dispatchEvent(new CustomEvent("shortsflow:autopilot-complete",{detail:{sourceId,clipId:clip.id}}));
     }catch(error){status.textContent="Autopilot paused: "+(error.message||"Processing failed.")+" Your uploaded source is safe.";status.classList.add("error-text");}
   }
+  let uploadBusy=false;
   async function upload(file) {
+    if(uploadBusy){alert("An upload is already in progress.");return;}
     if(!allowed.has(file.type)){alert("Unsupported format. Use MP4, MOV, WebM, MKV or OGG.");return;}
     if(file.size>200*1024*1024){alert("This upload currently supports files up to 200 MB.");return;}
     const box=$("#upload-progress"),bar=$("#upload-progress-bar"),pct=$("#upload-percent"),status=$("#upload-status");
     box.classList.remove("hidden");$("#upload-filename").textContent=file.name;bar.style.width="0%";pct.textContent="0%";status.textContent="Reading video metadata…";status.classList.remove("error-text");
-    const durationSeconds=await readVideoDuration(file);
-    const chunkSize=8*1024*1024;
+    uploadBusy=true;let init=null;
     let uploadedBytes=0;
     try {
+      const durationSeconds=await readVideoDuration(file);
+      const chunkSize=8*1024*1024;
       status.textContent="Preparing secure multipart upload…";
       const initResponse=await fetch("/api/sources/multipart",{method:"POST",headers:{"Content-Type":"application/json","X-Multipart-Action":"init"},body:JSON.stringify({filename:file.name,mimeType:file.type,sizeBytes:file.size})});
-      const init=await initResponse.json();
+      init=await initResponse.json();
       if(!initResponse.ok||!init.ok)throw new Error(init.error||"Could not initialize upload.");
       const parts=[];
       const totalParts=Math.ceil(file.size/chunkSize);
@@ -302,13 +305,15 @@
         const partNumber=index+1;
         const chunk=file.slice(index*chunkSize,Math.min(file.size,(index+1)*chunkSize));
         status.textContent="Uploading part "+partNumber+" of "+totalParts+"…";
-        const response=await fetch("/api/sources/multipart",{
+        let response,result;
+        for(let attempt=0;attempt<3;attempt++){
+        try{response=await fetch("/api/sources/multipart",{
           method:"POST",
           headers:{"X-Multipart-Action":"part","X-Upload-Key":init.key,"X-Upload-Id":init.uploadId,"X-Part-Number":String(partNumber)},
           body:chunk
         });
-        const result=await response.json();
-        if(!response.ok||!result.ok)throw new Error(result.error||"Upload part "+partNumber+" failed.");
+        result=await response.json();if(response.ok&&result.ok)break;if(response.status<500)throw Object.assign(new Error(result.error||"Upload part failed."),{permanent:true});throw new Error(result.error||"Upload part failed.");}catch(e){if(e.permanent||attempt===2)throw e;status.textContent="Retrying upload part "+partNumber+"…";await new Promise(r=>setTimeout(r,800*(attempt+1)));}}
+        if(!result?.ok)throw new Error("Upload part "+partNumber+" failed.");
         parts.push({partNumber,etag:result.etag});
         uploadedBytes+=chunk.size;
         const progress=Math.round(uploadedBytes/file.size*100);
@@ -322,14 +327,15 @@
       });
       const complete=await completeResponse.json();
       if(!completeResponse.ok||!complete.ok)throw new Error(complete.error||"Could not finalize upload.");
-      bar.style.width="100%";pct.textContent="100%";status.textContent="Saved to private storage. Starting Autopilot…";
+      init=null;bar.style.width="100%";pct.textContent="100%";status.textContent="Saved to private storage. Starting Autopilot…";
       await load();
       fetch("/api/workspace/summary").then(r=>r.json()).then(d=>{if(d.ok&&d.stats)$("#stat-sources").textContent=d.stats.sources;}).catch(()=>{});
       if(complete.source?.id)runAutopilot(complete.source.id);
     } catch(error){
+      if(init?.key&&init?.uploadId){try{await fetch("/api/sources/multipart",{method:"POST",headers:{"Content-Type":"application/json","X-Multipart-Action":"abort","X-Upload-Key":init.key,"X-Upload-Id":init.uploadId},body:"{}"})}catch{}}
       status.textContent=error.message||"Upload failed. Retry the upload.";
       status.classList.add("error-text");
-    }
+    }finally{uploadBusy=false;}
   }
   document.addEventListener("DOMContentLoaded",()=>{
     ensurePanel();

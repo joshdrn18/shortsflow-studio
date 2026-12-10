@@ -7,7 +7,7 @@ import os
 import time
 
 BASE_URL = os.environ.get("SHORTSFLOW_BASE_URL", "https://shortsflow-studio.pages.dev").rstrip("/")
-BUILD = "20261117-server-transcribe1"
+BUILD = "20261211-v2-reliability"
 TIMEOUT_SECONDS = 240
 RETRY_SECONDS = 5
 

@@ -4,7 +4,7 @@ import json
 import shlex
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = "20261117-server-transcribe1"
+BUILD = "20261211-v2-reliability"
 
 class Assets(HTMLParser):
     def __init__(self):

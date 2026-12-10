@@ -38,7 +38,7 @@ export async function onRequestPatch({ request, env, params }) {
         return json({ ok: false, error: "Only failed jobs can be retried." }, 409);
       }
       const result = await env.DB.prepare(
-        "UPDATE processing_jobs SET status = 'queued', attempts = 0, available_at = ?, updated_at = ?, completed_at = NULL, locked_until = NULL, locked_by = NULL, last_error = NULL, result_json = NULL WHERE id = ? AND workspace_id = ? AND status = 'failed'"
+        "UPDATE processing_jobs SET status = 'queued', attempts = 0, available_at = ?, updated_at = ?, completed_at = NULL, locked_until = NULL, locked_by = NULL, last_error = NULL, result_json = NULL WHERE id = ? AND workspace_id = ? AND status = 'failed' AND NOT EXISTS(SELECT 1 FROM processing_jobs p WHERE p.workspace_id=processing_jobs.workspace_id AND p.source_video_id=processing_jobs.source_video_id AND p.job_type=processing_jobs.job_type AND p.status IN ('queued','claimed','running'))"
       ).bind(now, now, jobId, user.workspace.id).run();
       if (!result.meta?.changes) return json({ ok: false, error: "Job status changed. Refresh the queue and try again." }, 409);
     }

@@ -1,4 +1,4 @@
-import { json, getSessionUser } from "../_lib/auth.js";
+import { json, getSessionUser, readJson } from "../_lib/auth.js";
 
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 const PART_BYTES = 8 * 1024 * 1024;
@@ -17,7 +17,7 @@ export async function onRequestPost({ request, env }) {
   let input = {};
   const action = request.headers.get("X-Multipart-Action") || "init";
   if (action !== "part") {
-    try { input = await request.json(); } catch { return json({ ok: false, error: "Invalid upload request." }, 400); }
+    input=await readJson(request,32768);if(!input||typeof input!=="object"||Array.isArray(input))return json({ok:false,error:"Invalid upload request."},400);
   }
 
   if (action === "init") {
@@ -40,14 +40,15 @@ export async function onRequestPost({ request, env }) {
 
   const key = request.headers.get("X-Upload-Key") || "";
   const uploadId = request.headers.get("X-Upload-Id") || "";
-  if (!key.startsWith(`workspaces/${user.workspace.id}/sources/`) || !uploadId) return json({ ok: false, error: "Invalid upload session." }, 403);
+  if (!key.startsWith(`workspaces/${user.workspace.id}/sources/`) || !/^[a-f0-9-]{36}\/[^/]{1,120}$/i.test(key.slice(`workspaces/${user.workspace.id}/sources/`.length)) || !uploadId || uploadId.length>2048) return json({ ok: false, error: "Invalid upload session." }, 403);
 
+  if(action==="abort"){try{await env.MEDIA.resumeMultipartUpload(key,uploadId).abort();return json({ok:true})}catch{return json({ok:false,error:"Upload is already closed or could not be aborted."},409)}}
   if (action === "part") {
     const partNumber = Number(request.headers.get("X-Part-Number"));
-    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) return json({ ok: false, error: "Invalid part number." }, 400);
+    if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > Math.ceil(MAX_UPLOAD_BYTES/PART_BYTES)) return json({ ok: false, error: "Invalid part number." }, 400);
     try {
       const upload = env.MEDIA.resumeMultipartUpload(key, uploadId);
-      const part = await upload.uploadPart(partNumber, request.body);
+      const length=Number(request.headers.get("Content-Length")||0);if(!Number.isSafeInteger(length)||length<1||length>PART_BYTES||!request.body)return json({ok:false,error:"Chunk must be between 1 byte and 8 MB."},413);const part=await upload.uploadPart(partNumber,request.body);
       return json({ ok: true, partNumber, etag: part.etag });
     } catch {
       return json({ ok: false, error: "A video chunk could not be uploaded. Retry this upload." }, 500);
@@ -61,15 +62,17 @@ export async function onRequestPost({ request, env }) {
     const durationRaw = Number(input.durationSeconds || 0);
     const durationSeconds = Number.isFinite(durationRaw) && durationRaw > 0 && durationRaw <= 86400 ? durationRaw : null;
     const parts = Array.isArray(input.parts) ? input.parts.map(part => ({ partNumber: Number(part.partNumber), etag: String(part.etag || "") })) : [];
-    if (!Number.isSafeInteger(size) || size < 1 || size > MAX_UPLOAD_BYTES || !ALLOWED_TYPES.has(contentType) || !parts.length || parts.some(part => !Number.isInteger(part.partNumber) || !part.etag)) {
+    if (!Number.isSafeInteger(size) || size < 1 || size > MAX_UPLOAD_BYTES || !ALLOWED_TYPES.has(contentType) || parts.length!==Math.ceil(size/PART_BYTES) || parts.some((part,i) => part.partNumber!==i+1 || !part.etag || part.etag.length>200)) {
       return json({ ok: false, error: "Upload completion details are invalid." }, 400);
     }
+    const existing=await env.DB.prepare("SELECT id,title,size_bytes,mime_type,duration_seconds,status,created_at FROM source_videos WHERE storage_key=? AND workspace_id=?").bind(key,user.workspace.id).first();if(existing)return json({ok:true,source:{id:existing.id,title:existing.title,sizeBytes:existing.size_bytes,mimeType:existing.mime_type,durationSeconds:existing.duration_seconds,status:existing.status,createdAt:existing.created_at},reused:true});
     const id = crypto.randomUUID();
     const title = filename.replace(/\.[^.]+$/, "").slice(0, 180) || "Source video";
     const now = new Date().toISOString();
     try {
       const upload = env.MEDIA.resumeMultipartUpload(key, uploadId);
-      await upload.complete(parts);
+      const object=await upload.complete(parts);
+      if(!object||object.size!==size||object.size>MAX_UPLOAD_BYTES||object.httpMetadata?.contentType!==contentType){await env.MEDIA.delete(key);return json({ok:false,error:"Completed file size or format differs from upload declaration."},409);}
       try {
         await env.DB.prepare(
           `INSERT INTO source_videos

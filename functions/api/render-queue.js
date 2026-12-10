@@ -1,4 +1,4 @@
-import { json, getSessionUser } from "./_lib/auth.js";
+import { json, getSessionUser, readJson } from "./_lib/auth.js";
 
 export async function onRequestGet({ request, env }) {
   if (!env.DB) return json({ ok: false, error: "Database is not configured." }, 503);
@@ -73,3 +73,5 @@ export async function onRequestGet({ request, env }) {
     return json({ ok: false, error: "Could not load the rendering queue." }, 503);
   }
 }
+
+export async function onRequestPatch({request,env}){if(!env.DB)return json({ok:false,error:"Database unavailable."},503);const u=await getSessionUser(request,env);if(!u?.workspace?.id)return json({ok:false,error:"Authentication required."},401);const b=await readJson(request,8192);if(!b||b.action!=="cancel"||!(/^[a-f0-9-]{36}$/i.test(String(b.id||""))))return json({ok:false,error:"Invalid render action."},400);const now=new Date().toISOString();const row=await env.DB.prepare("SELECT clip_id FROM clip_render_jobs WHERE id=? AND workspace_id=? AND status='queued'").bind(b.id,u.workspace.id).first();if(!row)return json({ok:false,error:"Only queued renders in your workspace can be cancelled."},409);const result=await env.DB.prepare("UPDATE clip_render_jobs SET status='cancelled',updated_at=?,completed_at=?,runner_id=NULL,locked_until=NULL WHERE id=? AND workspace_id=? AND status='queued'").bind(now,now,b.id,u.workspace.id).run();if(!result.meta?.changes)return json({ok:false,error:"Render already started. Refresh the queue."},409);await env.DB.prepare("UPDATE clips SET status='editing',updated_at=? WHERE id=? AND workspace_id=? AND status='rendering' AND NOT EXISTS(SELECT 1 FROM clip_render_jobs j WHERE j.clip_id=clips.id AND j.status IN ('queued','running'))").bind(now,row.clip_id,u.workspace.id).run();return json({ok:true,status:"cancelled"})}

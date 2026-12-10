@@ -2,7 +2,7 @@ name: Quality checks
 
 on:
   push:
-    branches: [main, production/stable-20261115]
+    branches: [main, production/stable-20261115, shortsflow-v2-qa]
   pull_request:
     branches: [main, production/stable-20261115]
 

@@ -90,6 +90,7 @@ export async function onRequestDelete({ request, env, params }) {
     ).bind(sourceId, workspaceId).first();
     if (!source) return json({ ok: false, error: "Source video was not found in this workspace." }, 404);
 
+    const render=await env.DB.prepare("SELECT id FROM clip_render_jobs WHERE source_video_id=? AND workspace_id=? AND status IN ('queued','running') LIMIT 1").bind(sourceId,workspaceId).first();if(render)return json({ok:false,error:"Cancel queued renders or wait for active renders before deleting this source."},409);
     // Cancel jobs that have not started before touching storage. The worker
     // claims jobs with a single conditional UPDATE, so a job that wins the
     // race becomes running and is caught by the active-job check below.
@@ -128,11 +129,12 @@ export async function onRequestDelete({ request, env, params }) {
       for (const asset of assets.results || []) if (asset.storage_key) storageKeys.add(asset.storage_key);
     }
 
+    const renderRecheck=await env.DB.prepare("SELECT id FROM clip_render_jobs WHERE source_video_id=? AND workspace_id=? AND status IN ('queued','running') LIMIT 1").bind(sourceId,workspaceId).first();if(renderRecheck)return json({ok:false,error:"A render started during deletion. Try again after it finishes."},409);
     try {
       if (storageKeys.size) await env.MEDIA.delete([...storageKeys]);
     } catch (error) {
       console.error("Source storage cleanup failed", error);
-      return json({ ok: false, error: "Could not remove source and render files from private storage. Nothing was deleted; please retry." }, 503);
+      return json({ ok: false, error: "Could not remove source and render files from private storage. Some storage objects may already have been removed; please retry." }, 503);
     }
 
     const statements = [];

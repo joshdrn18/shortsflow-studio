@@ -35,6 +35,7 @@ export async function onRequestPost({ request, env }) {
       httpMetadata: { contentType },
       customMetadata: { workspaceId: user.workspace.id, sourceId: id, originalName: filename, uploadedBy: user.id }
     });
+    if(!object||object.size!==size||object.size>MAX_UPLOAD_BYTES){await env.MEDIA.delete(key);return json({ok:false,error:"Uploaded size differs from declaration."},409);}
     try {
       await env.DB.prepare(
         `INSERT INTO source_videos
